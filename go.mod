@@ -2,13 +2,11 @@ module github.com/sigstore/vindex-sigstore
 
 go 1.27.0
 
-replace github.com/transparency-dev/incubator => github.com/mhutchinson/incubator v0.0.0-20261118163453-bce94c4ae11e
-
-require github.com/transparency-dev/incubator v0.0.0-00010101000000-000000000000
+require github.com/transparency-dev/incubator v0.1.1-0.20261201115204-a800525bc447
 
 require (
 	filippo.io/mldsa v1.0.0 // indirect
-	filippo.io/sunlight v0.10.2 // indirect
+	filippo.io/sunlight v0.10.3 // indirect
 	filippo.io/torchwood v0.10.1-0.20261024135344-1c05157b1fd2 // indirect
 	github.com/DataDog/zstd v1.4.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -46,13 +44,13 @@ require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20260603202125-055de637280b // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 )
