@@ -18,6 +18,7 @@
 all: vindexd
 
 ORIGIN ?= vindex.rekor.sigstore.dev
+ALG ?= mldsa44
 
 GIT_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 GIT_HASH ?= $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -48,8 +49,8 @@ vindexd: ## Build the vindexd server binary from upstream module
 	@mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(SERVER_LDFLAGS)" -o bin/vindexd github.com/transparency-dev/incubator/vindex/cmd/vindexd
 
-keygen: ## Generate an Ed25519 Note signing and verification keypair (override origin with ORIGIN=...) (TODO: ML-DSA)
-	@go run github.com/transparency-dev/incubator/scripts/keygen "$(ORIGIN)"
+keygen: ## Generate an ML-DSA-44 Note signing and verification keypair (override with ORIGIN=... or ALG=ed25519)
+	@go run github.com/transparency-dev/incubator/scripts/keygen -alg="$(ALG)" "$(ORIGIN)"
 
 docker-build: docker-build-vindexd
 
