@@ -12,15 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package identity implements the Rekor PQC (c2sp.org/identity-transparency
-// version 0x01 / identity v0.0.1) leaf mapping logic.
+// Package identity implements the Rekor PQC (c2sp.org/idleaf-tlog version 0x01
+// / identity v0.0.1) leaf mapping logic.
 //
 // Version 0x01 binary leaf layout:
 //
-//	0x01 || H(root_of_trust) || H(message) || [H(H(key)) || H(H(value))]* || H(receipt)
+//	0x01 || H(receipt_type || leaf_owner) || H(message) || [H(H(key)) || H(H(value))]* || H(receipt)
 //
 // Each digest is a 32-byte SHA-256 hash. No normalization is applied to
 // identity, claim, or issuer strings before hashing.
+//
+// The receipt type and leaf owner depend on the credential the entry was
+// created with:
+//   - Public key: receipt type 0x06 (ML-DSA-44) and the raw 1,312-byte public
+//     key.
+//   - OIDC token: receipt type 0x00 and the issuer string.
 //
 // A leaf whose keys take more than limit.MaxLeafOutputSize bytes of output is
 // not indexed at all.
@@ -35,12 +41,12 @@ import (
 )
 
 const (
-	// LeafVersionV1 is the leading version byte for c2sp.org/identity-transparency v1 leaves.
+	// LeafVersionV1 is the leading version byte for c2sp.org/idleaf-tlog version 0x01 leaves.
 	LeafVersionV1 byte = 0x01
 
 	hashSize   = sha256.Size  // 32 bytes
 	kvPairSize = 2 * hashSize // 64 bytes: H(H(key)) || H(H(value))
-	// minLeafSize = 1 (version) + 32 (root_of_trust) + 32 (message) + 32 (receipt) = 97 bytes.
+	// minLeafSize = 1 (version) + 32 (leaf owner) + 32 (message) + 32 (receipt) = 97 bytes.
 	minLeafSize = 1 + 3*hashSize
 
 	// Key sizes: two or three hex digests joined by ':'.
@@ -97,14 +103,14 @@ type kvPair struct {
 	valHash [hashSize]byte
 }
 
-// MapLeaf inspects a Rekor PQC (identity v0.0.1 / c2sp.org/identity-transparency v1)
+// MapLeaf inspects a Rekor PQC (identity v0.0.1 / c2sp.org/idleaf-tlog version 0x01)
 // binary leaf and emits canonical lowercase-hex keys:
 //
 //   - OIDC entry (both "identity" and "issuer" KV pairs present):
 //     1. Identity:  hex(VH[identity]):hex(VH[issuer])
 //     2. Claims:    hex(KH[claim]):hex(VH[claim]):hex(VH[issuer]) for the 6 allowlisted claims
 //   - Managed public key entry (neither "identity" nor "issuer" KV pair present):
-//     1. PublicKey: hex(root_of_trust)
+//     1. PublicKey: hex(H(receipt_type || leaf_owner)), the leaf owner digest
 //
 // A key may be emitted more than once for one leaf; the VIndex host discards
 // the duplicates.
@@ -116,7 +122,7 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 		return
 	}
 
-	rootOfTrust := leaf[1 : 1+hashSize]
+	leafOwnerHash := leaf[1 : 1+hashSize]
 	kvSection := leaf[1+2*hashSize : len(leaf)-hashSize]
 
 	var (
@@ -150,14 +156,15 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 
 	// Managed public key entry: neither "identity" nor "issuer" KV pair is present.
 	if !hasIdentity && !hasIssuer {
-		var hexRoot [2 * hashSize]byte
-		hex.Encode(hexRoot[:], rootOfTrust)
-		emit(hexRoot[:])
+		var hexOwner [2 * hashSize]byte
+		hex.Encode(hexOwner[:], leafOwnerHash)
+		emit(hexOwner[:])
 		return
 	}
 
 	// Partial/malformed OIDC entry (missing either "identity" or "issuer"): do not emit
-	// root_of_trust (which for OIDC is H(issuer)) and cannot form "<digest>:<issuer_digest>".
+	// the leaf owner digest (which for OIDC is H(0x00 || issuer)) and cannot form
+	// "<digest>:<issuer_digest>".
 	if !hasIdentity || !hasIssuer {
 		return
 	}

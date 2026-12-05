@@ -11,7 +11,7 @@ This repository builds and publishes separate artifacts for `vindexd` and each R
    * Published as a raw `mapper-hashedrekordv002.wasm` (+ `.sha256`) release/workflow artifact with a SLSA build provenance attestation (`gh attestation verify mapper-hashedrekordv002.wasm --repo sigstore/vindex-sigstore`), and packaged at `/mapper.wasm` inside `ghcr.io/sigstore/vindex-sigstore/mapfn-hashedrekordv002`.
 
 2. **Rekor PQC `identity v0.0.1` MapFn (`mapper-identityv001.wasm` & `ghcr.io/sigstore/vindex-sigstore/mapfn-identityv001`)**
-   * Reproducibly compiles `./mapfn/identityv001` + `./pkg/mapper/identity` for C2SP `identity-transparency` version `0x01` binary leaves.
+   * Reproducibly compiles `./mapfn/identityv001` + `./pkg/mapper/identity` for C2SP `idleaf-tlog` version `0x01` binary leaves.
    * Published as a raw `mapper-identityv001.wasm` (+ `.sha256`) release/workflow artifact with SLSA provenance (`gh attestation verify mapper-identityv001.wasm --repo sigstore/vindex-sigstore`), and packaged at `/mapper.wasm` inside `ghcr.io/sigstore/vindex-sigstore/mapfn-identityv001`.
 
 3. **`ghcr.io/sigstore/vindex-sigstore/vindexd` (`Dockerfile`)**
@@ -50,7 +50,7 @@ Fulcio extensions are keyed by claim name, not by OID. The indexed claims and th
 | :--- | :--- | :--- | :--- |
 | **OIDC Identity** | `hex(VH[identity]):hex(VH[issuer])` | `H2(<identity>):H2(<issuer>)` | `H2(<identity>):` |
 | **OIDC Claim** *(6 allowlisted)* | `hex(KH[claim]):hex(VH[claim]):hex(VH[issuer])` | `H2(<claim_name>):H2(<value>):H2(<issuer>)` | `H2(<claim_name>):H2(<value>):` |
-| **Public Key** | `hex(root_of_trust)` | `hex(SHA256("<algorithm>" \|\| spki_der))` | N/A |
+| **Public Key** | `hex(SHA256(receipt_type \|\| leaf_owner))` | `hex(SHA256(0x06 \|\| raw_public_key))` for a raw 1,312-byte ML-DSA-44 public key | N/A |
 
 Allowlisted `identity v0.0.1` claim names: `build-signer-uri`, `source-repository-uri`, `source-repository-identifier`, `source-repository-owner-uri`, `source-repository-owner-identifier`, `build-config-uri`.
 

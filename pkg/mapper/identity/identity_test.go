@@ -16,10 +16,8 @@ package identity
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"slices"
 	"strconv"
@@ -62,9 +60,24 @@ type rawKV struct {
 	val string
 }
 
+// Receipt types of c2sp.org/idleaf-tlog. The receipt type is hashed together
+// with the leaf owner.
+const (
+	receiptTypeNull    byte = 0x00 // OIDC token: the leaf owner is the issuer
+	receiptTypeMLDSA44 byte = 0x06 // public key: the leaf owner is the raw key
+)
+
+// nullReceipt is the receipt digest of an OIDC entry: SHA256("").
+var nullReceipt = sha256.Sum256(nil)
+
+// leafOwnerHash returns SHA256(receipt_type || leaf_owner).
+func leafOwnerHash(receiptType byte, leafOwner []byte) [32]byte {
+	return sha256.Sum256(append([]byte{receiptType}, leafOwner...))
+}
+
 // buildIdentityLeaf constructs a valid version 0x01 binary leaf with lexicographically
 // sorted double-hashed key-value pairs.
-func buildIdentityLeaf(rootOfTrust [32]byte, message [32]byte, pairs []rawKV, receipt [32]byte) []byte {
+func buildIdentityLeaf(ownerHash [32]byte, message [32]byte, pairs []rawKV, receipt [32]byte) []byte {
 	type hashedKV struct {
 		kh [32]byte
 		vh [32]byte
@@ -82,7 +95,7 @@ func buildIdentityLeaf(rootOfTrust [32]byte, message [32]byte, pairs []rawKV, re
 
 	buf := make([]byte, 0, minLeafSize+len(hPairs)*kvPairSize)
 	buf = append(buf, LeafVersionV1)
-	buf = append(buf, rootOfTrust[:]...)
+	buf = append(buf, ownerHash[:]...)
 	buf = append(buf, message[:]...)
 	for _, hp := range hPairs {
 		buf = append(buf, hp.kh[:]...)
@@ -105,15 +118,14 @@ func TestMapLeaf_OIDCHumanIdentity(t *testing.T) {
 	email := "untrusted-sa@sigstore-conformance.iam.gserviceaccount.com"
 	sub := "105144618049248966177"
 
-	rot := sha256.Sum256([]byte(issuer))
+	owner := leafOwnerHash(receiptTypeNull, []byte(issuer))
 	msg := sha256.Sum256([]byte("artifact"))
-	var zeroReceipt [32]byte
 
-	leaf := buildIdentityLeaf(rot, msg, []rawKV{
+	leaf := buildIdentityLeaf(owner, msg, []rawKV{
 		{key: "issuer", val: issuer},
 		{key: "subject", val: sub},
 		{key: "identity", val: email},
-	}, zeroReceipt)
+	}, nullReceipt)
 
 	got := collectKeys(leaf)
 	wantKey := identityKey(email, issuer)
@@ -137,12 +149,11 @@ func TestMapLeaf_OIDCGitHubWorkflowOnlyAllowlistedClaims(t *testing.T) {
 	ownerID := "100239729"
 	buildConfigURI := workflowURI
 
-	rot := sha256.Sum256([]byte(issuer))
+	owner := leafOwnerHash(receiptTypeNull, []byte(issuer))
 	msg := sha256.Sum256([]byte("artifact"))
-	var zeroReceipt [32]byte
 
 	// Include all 14 GitHub Actions Fulcio claims + subject; only identity + the 6 allowlisted claims must be emitted.
-	leaf := buildIdentityLeaf(rot, msg, []rawKV{
+	leaf := buildIdentityLeaf(owner, msg, []rawKV{
 		{key: "issuer", val: issuer},
 		{key: "subject", val: "repo:sigstore-conformance/extremely-dangerous-public-oidc-beacon:ref:refs/heads/main"},
 		{key: "identity", val: workflowURI},
@@ -162,7 +173,7 @@ func TestMapLeaf_OIDCGitHubWorkflowOnlyAllowlistedClaims(t *testing.T) {
 		{key: "source-repository-digest", val: "deadbeef1234"},
 		{key: "source-repository-ref", val: "refs/heads/main"},
 		{key: "source-repository-visibility-at-signing", val: "public"},
-	}, zeroReceipt)
+	}, nullReceipt)
 
 	got := collectKeys(leaf)
 	want := []string{
@@ -197,16 +208,15 @@ func TestMapLeaf_NoNormalizationPreservesCase(t *testing.T) {
 	lowerEmail := "alice.upper@example.com"
 	issuer := "https://Accounts.Google.COM"
 
-	rot := sha256.Sum256([]byte(issuer))
+	owner := leafOwnerHash(receiptTypeNull, []byte(issuer))
 	msg := sha256.Sum256([]byte("artifact"))
-	var zeroReceipt [32]byte
 
 	var got []string
 	for _, email := range []string{upperEmail, lowerEmail} {
-		leaf := buildIdentityLeaf(rot, msg, []rawKV{
+		leaf := buildIdentityLeaf(owner, msg, []rawKV{
 			{key: "issuer", val: issuer},
 			{key: "identity", val: email},
-		}, zeroReceipt)
+		}, nullReceipt)
 		keys := collectKeys(leaf)
 		if want := identityKey(email, issuer); len(keys) != 1 || keys[0] != want {
 			t.Fatalf("MapLeaf(%q) = %v, want [%s]", email, keys, want)
@@ -219,29 +229,25 @@ func TestMapLeaf_NoNormalizationPreservesCase(t *testing.T) {
 }
 
 func TestMapLeaf_ManagedPublicKey(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
-		t.Fatalf("ed25519.GenerateKey: %v", err)
+		t.Fatalf("mldsa.GenerateKey: %v", err)
 	}
-	spkiDER, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		t.Fatalf("MarshalPKIXPublicKey: %v", err)
-	}
-	// root_of_trust for a managed key is SHA256("<algorithm>" || SPKI DER).
-	rot := sha256.Sum256(append([]byte("Ed25519"), spkiDER...))
-	wantFP := hex.EncodeToString(rot[:])
+	// The leaf owner digest of a managed key is SHA256(0x06 || raw public key).
+	owner := leafOwnerHash(receiptTypeMLDSA44, priv.PublicKey().Bytes())
+	wantFP := hex.EncodeToString(owner[:])
 	msg := sha256.Sum256([]byte("artifact"))
 	sigReceipt := sha256.Sum256([]byte("signature"))
 
 	// Without context KV pair (97-byte leaf)
-	leafNoCtx := buildIdentityLeaf(rot, msg, nil, sigReceipt)
+	leafNoCtx := buildIdentityLeaf(owner, msg, nil, sigReceipt)
 	gotNoCtx := collectKeys(leafNoCtx)
 	if len(gotNoCtx) != 1 || gotNoCtx[0] != wantFP {
 		t.Fatalf("MapLeaf(pubkey no context) = %v, want [%s]", gotNoCtx, wantFP)
 	}
 
 	// With context KV pair (161-byte leaf)
-	leafWithCtx := buildIdentityLeaf(rot, msg, []rawKV{{key: "context", val: "sigstore"}}, sigReceipt)
+	leafWithCtx := buildIdentityLeaf(owner, msg, []rawKV{{key: "context", val: "sigstore"}}, sigReceipt)
 	gotWithCtx := collectKeys(leafWithCtx)
 	if len(gotWithCtx) != 1 || gotWithCtx[0] != wantFP {
 		t.Fatalf("MapLeaf(pubkey with context) = %v, want [%s]", gotWithCtx, wantFP)
@@ -269,7 +275,7 @@ func TestMapLeaf_RejectsInvalidAndPartialLeaves(t *testing.T) {
 	}
 
 	// Partial OIDC leaf (has "identity" without "issuer" or "issuer" without "identity"):
-	// MUST NOT emit root_of_trust as a public key!
+	// MUST NOT emit the leaf owner digest as a public key!
 	onlyIdentity := buildIdentityLeaf(z, z, []rawKV{{key: "identity", val: "alice@example.com"}}, z)
 	if got := collectKeys(onlyIdentity); len(got) != 0 {
 		t.Errorf("expected 0 keys for partial OIDC leaf (identity only), got %v", got)

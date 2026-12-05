@@ -103,9 +103,9 @@ func doubleSHA256Hex(s string) string {
 }
 
 // identityLeaf builds an identity v0.0.1 leaf from name-value pairs.
-func identityLeaf(rootOfTrust [32]byte, pairs ...[2]string) []byte {
+func identityLeaf(leafOwnerHash [32]byte, pairs ...[2]string) []byte {
 	leaf := []byte{identity.LeafVersionV1}
-	leaf = append(leaf, rootOfTrust[:]...)
+	leaf = append(leaf, leafOwnerHash[:]...)
 	leaf = append(leaf, make([]byte, 32)...) // message digest
 	for _, p := range pairs {
 		name, value := identity.DoubleSHA256([]byte(p[0])), identity.DoubleSHA256([]byte(p[1]))
