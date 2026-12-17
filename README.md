@@ -17,9 +17,13 @@ This repository builds and publishes separate artifacts for `vindexd` and each R
 3. **`ghcr.io/sigstore/vindex-sigstore/vindexd` (`Dockerfile`)**
    * Compiles `vindexd` from `github.com/transparency-dev/incubator/vindex/cmd/vindexd` without baking in a `.wasm` file, consuming `/etc/vindex/mapper.wasm` from the mounted `mapfn-*` volume (via a Kubernetes 1.33+ OCI `image` volume of the published `mapfn-*` image, or a Docker Compose / `initContainer` copy from the `local-deploy` target of `Dockerfile.mapfn`).
    * Runs unprivileged as `nonroot` (`65532:65532`) on `gcr.io/distroless/static-debian13:nonroot` (`deploy` target), with `local-deploy` and `debug` (`dlv`) stages for local development.
-   * Pre-creates `/mnt/disks/data`, `/mnt/disks/mpt`, and `/etc/vindex` owned by `65532:65532` across **two separate Persistent SSD mounts** (`pd-ssd` / `pd-balanced` / `hyperdisk-balanced`):
-     * **Disk 1 (`/mnt/disks/data`):** PebbleDB (`--db_path=/mnt/disks/data/pebble`), Output Log (`--output_log_dir=/mnt/disks/data/outlog`), and Tile Cache (`--tile_cache_dir=/mnt/disks/data/tiles`).
-     * **Disk 2 (`/mnt/disks/mpt`):** Merkle Patricia Trie (`--mpt_dir=/mnt/disks/mpt/tree`, storing `mpt.tree1`, `mpt.tree2`, and `mpt.disk`).
+   * Pre-creates `/mnt/disks/data` and `/etc/vindex` owned by `65532:65532`. All of `vindexd`'s state lives on **one persistent disk** mounted at `/mnt/disks/data`:
+     * Output Log (`--output_log_dir=/mnt/disks/data/outlog`)
+     * PebbleDB (`--db_path=/mnt/disks/data/pebble`)
+     * Merkle Patricia Trie (`--mpt_dir=/mnt/disks/data/mpt`, storing `mpt.tree1`, `mpt.tree2`, and `mpt.disk`)
+     * Tile cache (`--tile_cache_dir=/mnt/disks/data/tiles`)
+
+     The Output Log, PebbleDB, and the trie are one unit of durable state. `vindexd` cannot rebuild one of them from the others, so they are kept on the same disk. Only the tile cache can be discarded.
 
 ---
 
@@ -32,6 +36,8 @@ The `hashedrekord` `MapFn` percent-encodes every byte of a key outside printable
 The `hashedrekord` `MapFn` indexes a URI SAN as Go's `net/url` re-serializes it, which is the form `rekor-monitor` matches today. For most URIs this is the string in the certificate, but a character that `net/url` escapes is indexed in its escaped form, so a literal `|` is indexed as `%7C`.
 
 Both `MapFn`s limit the output of one leaf (`pkg/mapper/limit`). A leaf is not indexed at all if its keys take more than 16,379 bytes of output, where each emitted key, repeats included, takes its length plus 4 bytes. The VIndex SDK writes the keys of a bundle of up to 256 leaves to one 4 MiB buffer, and VIndex halts if a bundle overflows it; with this limit no bundle can.
+
+Both `MapFn`s report each leaf or part of a leaf they skip with the VIndex SDK's `sdk.Log`, for example `leaf[3]: skipped leaf: keys exceed the per-leaf output limit`. The messages carry no bytes from the leaf and do not affect the keys. The SDK writes at most 32 messages for one bundle of up to 256 leaves, followed by a notice that the rest were suppressed. `vindexd` writes them to its log as rate-limited warnings that name the bundle, so the log is a sample of the skips and not a complete record. The complete counts are in two `vindexd` metrics: `vindex_map_stderr_bundles_total` counts the bundles that logged, and `vindex_leaves_without_keys_total` counts the leaves that emit no keys.
 
 ### 1. `hashedrekord v0.0.2` (`pkg/mapper/hashedrekord`)
 
@@ -95,12 +101,11 @@ OUTPUT_LOG_SIGNER_KEY="PRIVATE+KEY+..." \
 docker compose up --build
 ```
 
-To bind-mount two specific host disks instead of Docker-managed named volumes, ensure the host mountpoints are owned by `65532:65532` and pass `DATA_DISK_PATH` and `MPT_DISK_PATH`:
+To bind-mount a host disk instead of the Docker-managed named volume, ensure the host mountpoint is owned by `65532:65532` and pass `DATA_DISK_PATH`:
 
 ```bash
-sudo chown 65532:65532 /mnt/disks/ssd0 /mnt/disks/ssd1
+sudo chown 65532:65532 /mnt/disks/ssd0
 DATA_DISK_PATH=/mnt/disks/ssd0 \
-MPT_DISK_PATH=/mnt/disks/ssd1 \
 MAPFN_TYPE=identityv001 \
 OUTPUT_LOG_SIGNER_KEY="PRIVATE+KEY+..." \
 docker compose up --build

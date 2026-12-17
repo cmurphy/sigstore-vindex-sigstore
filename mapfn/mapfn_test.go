@@ -249,6 +249,81 @@ func TestWASMMatchesNative(t *testing.T) {
 	}
 }
 
+// TestSkipsAreLogged checks the diagnostic lines each MapFn writes for the
+// leaves and keys it skips. VIndex prefixes each line with the position of the
+// leaf in the bundle.
+func TestSkipsAreLogged(t *testing.T) {
+	longEmail := strings.Repeat("a", 1100) + "@example.com"
+	tests := []struct {
+		name   string
+		leaves [][]byte
+		want   []string
+	}{
+		{
+			name: "hashedrekordv002",
+			leaves: [][]byte{
+				// Leaf 0 is indexed in full and logs nothing.
+				hashedrekordLeaf("x509Certificate", fulcioCertificate(t, []string{testIdentity}, testIssuer, testRepoURI)),
+				[]byte("not json"),
+				[]byte("{}"),
+				hashedrekordLeaf("x509Certificate", []byte("not a certificate")),
+				hashedrekordLeaf("publicKey", nil),
+				hashedrekordLeaf("x509Certificate", fulcioCertificate(t, []string{testIdentity, longEmail}, testIssuer, testRepoURI)),
+				hashedrekordLeaf("x509Certificate", fulcioCertificate(t, []string{testIdentity}, testIssuer, "")),
+				hashedrekordLeaf("x509Certificate", fulcioCertificate(t, []string{testIdentity, ""}, testIssuer, testRepoURI)),
+				manySANsLeaf(t, maxSANs+1),
+			},
+			want: []string{
+				"leaf[1]: skipped leaf: not valid JSON",
+				"leaf[2]: skipped leaf: no certificate or public key verifier",
+				"leaf[3]: skipped certificate: not a valid X.509 certificate",
+				"leaf[4]: skipped public key: empty or not valid base64",
+				"leaf[5]: keys longer than 1024 bytes dropped: 1",
+				"leaf[6]: dropped claim source-repository-uri: empty or undecodable value",
+				"leaf[7]: empty SANs dropped: 1",
+				"leaf[8]: skipped leaf: keys exceed the per-leaf output limit",
+			},
+		},
+		{
+			name: "identityv001",
+			leaves: [][]byte{
+				// Leaves 0 and 1 are indexed in full and log nothing.
+				identityLeaf([32]byte{1},
+					[2]string{identity.ClaimIdentity, testIdentity},
+					[2]string{identity.ClaimIssuer, testIssuer}),
+				identityLeaf([32]byte{2}),
+				[]byte("too short"),
+				identityLeaf([32]byte{3}, [2]string{identity.ClaimIdentity, testIdentity}),
+				identityLeaf([32]byte{4}, [2]string{identity.ClaimIssuer, testIssuer}),
+				manyClaimsLeaf(maxClaims + 1),
+			},
+			want: []string{
+				"leaf[2]: skipped leaf: not an identity v0.0.1 leaf",
+				"leaf[3]: skipped leaf: identity pair without an issuer pair",
+				"leaf[4]: skipped leaf: issuer pair without an identity pair",
+				"leaf[5]: skipped leaf: keys exceed the per-leaf output limit",
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runner, err := newHost(t, tc.name).NewRunner(t.Context())
+			if err != nil {
+				t.Fatalf("NewRunner: %v", err)
+			}
+			defer func() { _ = runner.Close(context.Background()) }()
+
+			if _, err := runner.MapBundle(t.Context(), tc.leaves); err != nil {
+				t.Fatalf("MapBundle: %v", err)
+			}
+			got, truncated := runner.LastStderr()
+			if want := strings.Join(tc.want, "\n") + "\n"; got != want || truncated {
+				t.Errorf("guest stderr (truncated=%v):\n%s\nwant:\n%s", truncated, got, want)
+			}
+		})
+	}
+}
+
 // TestFullBundleFitsOutputBuffer checks that a bundle of 256 of the largest
 // leaves within limit.MaxLeafOutputSize fits the SDK's output buffer. VIndex
 // halts if a bundle overflows it.

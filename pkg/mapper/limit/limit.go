@@ -24,7 +24,7 @@ package limit
 const (
 	// KeyOverhead is the number of bytes the SDK writes ahead of each key: the
 	// key's length as a uint32. See emitKey in the SDK:
-	// https://github.com/transparency-dev/incubator/blob/a800525bc447fcca5fc2fecf4c6ff2a9fc513aa1/vindex/mapfn/sdk/sdk.go#L63-L73
+	// https://github.com/transparency-dev/incubator/blob/eef27b6ae2c24f6830d289bac8e15d42f14ed688/vindex/mapfn/sdk/sdk.go#L175-L185
 	KeyOverhead = 4
 
 	// MaxLeafOutputSize is the most bytes of the output buffer that the keys

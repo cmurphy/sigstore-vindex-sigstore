@@ -40,7 +40,7 @@ services:
       - "--output_log_signer_key=${OUTPUT_LOG_SIGNER_KEY}"
       - "--db_path=/mnt/disks/data/pebble"
       - "--tile_cache_dir=/mnt/disks/data/tiles"
-      - "--mpt_dir=/mnt/disks/mpt/tree"
+      - "--mpt_dir=/mnt/disks/data/mpt"
       - "--listen_addr=:8080"
       - "--metrics_addr=:9090"
       - "--enable_ui=true"
@@ -56,8 +56,9 @@ services:
       interval: 5s
     volumes:
       - vindex_wasm:/etc/vindex:ro
+      # The Output Log, PebbleDB, and the MPT are one unit of durable state and
+      # share one volume. vindexd cannot rebuild one of them from the others.
       - ${DATA_DISK_PATH:-vindex_data}:/mnt/disks/data:rw
-      - ${MPT_DISK_PATH:-vindex_mpt}:/mnt/disks/mpt:rw
     depends_on:
       mapfn:
         condition: service_completed_successfully
@@ -65,4 +66,3 @@ services:
 volumes:
   vindex_wasm: {}
   vindex_data: {}
-  vindex_mpt: {}

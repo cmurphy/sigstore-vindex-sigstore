@@ -40,9 +40,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 
 	"github.com/sigstore/vindex-sigstore/pkg/mapper/claim"
 	"github.com/sigstore/vindex-sigstore/pkg/mapper/limit"
+	"github.com/transparency-dev/incubator/vindex/mapfn/sdk"
 )
 
 // HashedRekordEntry represents the subset of a Rekor v2 hashedrekord v0.0.2
@@ -180,10 +182,16 @@ func IsValidPreimageKey(key string) bool {
 //
 // A leaf whose keys take more than limit.MaxLeafOutputSize bytes of output
 // emits no keys.
+//
+// MapLeaf reports each leaf or part of a leaf it skips with sdk.Log, which
+// VIndex writes to its own log. The messages carry no bytes from the leaf and
+// do not affect the keys.
 func MapLeaf(leaf []byte, emit func(key []byte)) {
 	var (
 		keys []string
 		size int
+		// tooLong counts the keys dropped for being longer than 1024 bytes.
+		tooLong int
 	)
 	// collect adds a key to the leaf's keys and reports whether the leaf is
 	// still within the limit. Once it is not, the leaf emits no keys, and the
@@ -196,6 +204,9 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 		}
 		key = PercentEncode(key)
 		if !IsValidPreimageKey(key) {
+			// A key is never empty and PercentEncode leaves no invalid
+			// bytes, so the key is too long.
+			tooLong++
 			return true
 		}
 		size += limit.KeyOverhead + len(key)
@@ -205,9 +216,14 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 
 	var entry HashedRekordEntry
 	if err := json.Unmarshal(leaf, &entry); err != nil {
+		sdk.Log("skipped leaf: not valid JSON")
 		return
 	}
 	verifier := entry.Spec.HashedRekordV002.Signature.Verifier
+	if verifier.X509Certificate == nil && verifier.PublicKey == nil {
+		sdk.Log("skipped leaf: no certificate or public key verifier")
+		return
+	}
 	if verifier.X509Certificate != nil {
 		mapCertificate(verifier.X509Certificate.RawBytes, collect)
 	}
@@ -216,7 +232,11 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 	}
 
 	if size > limit.MaxLeafOutputSize {
+		sdk.Log("skipped leaf: keys exceed the per-leaf output limit")
 		return
+	}
+	if tooLong > 0 {
+		sdk.Log("keys longer than 1024 bytes dropped: " + strconv.Itoa(tooLong))
 	}
 	for _, key := range keys {
 		emit([]byte(key))
@@ -229,26 +249,41 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 func mapCertificate(rawBytes string, collect func(key string) bool) {
 	certDER, err := base64.StdEncoding.DecodeString(rawBytes)
 	if err != nil {
+		sdk.Log("skipped certificate: not valid base64")
 		return
 	}
 	cert, err := x509.ParseCertificate(certDER)
 	if err != nil {
+		sdk.Log("skipped certificate: not a valid X.509 certificate")
 		return
 	}
 	issuer := extractIssuer(cert)
 
 	// Human identities (Email SAN)
+	emptySANs := 0
 	for _, email := range cert.EmailAddresses {
-		if email != "" && !collect(FormatKeyWithIssuer(email, issuer)) {
+		if email == "" {
+			emptySANs++
+			continue
+		}
+		if !collect(FormatKeyWithIssuer(email, issuer)) {
 			return
 		}
 	}
 
 	// Workflow identities (URI SAN)
 	for _, u := range cert.URIs {
-		if san := u.String(); san != "" && !collect(FormatKeyWithIssuer(san, issuer)) {
+		san := u.String()
+		if san == "" {
+			emptySANs++
+			continue
+		}
+		if !collect(FormatKeyWithIssuer(san, issuer)) {
 			return
 		}
+	}
+	if emptySANs > 0 {
+		sdk.Log("empty SANs dropped: " + strconv.Itoa(emptySANs))
 	}
 
 	// Allowlisted Fulcio Workload/Repository extensions, keyed by claim name
@@ -259,6 +294,7 @@ func mapCertificate(rawBytes string, collect func(key string) bool) {
 		}
 		val, err := parseExtensionString(ext.Value)
 		if err != nil || val == "" {
+			sdk.Log("dropped claim " + claimName + ": empty or undecodable value")
 			continue
 		}
 		if !collect(FormatKeyWithIssuer(FormatExtensionKey(claimName, val), issuer)) {
@@ -272,6 +308,7 @@ func mapCertificate(rawBytes string, collect func(key string) bool) {
 func mapPublicKey(rawBytes string, collect func(key string) bool) {
 	keyDER, err := base64.StdEncoding.DecodeString(rawBytes)
 	if err != nil || len(keyDER) == 0 {
+		sdk.Log("skipped public key: empty or not valid base64")
 		return
 	}
 	collect(PublicKeyFingerprint(keyDER))

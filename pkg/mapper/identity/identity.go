@@ -38,6 +38,7 @@ import (
 
 	"github.com/sigstore/vindex-sigstore/pkg/mapper/claim"
 	"github.com/sigstore/vindex-sigstore/pkg/mapper/limit"
+	"github.com/transparency-dev/incubator/vindex/mapfn/sdk"
 )
 
 const (
@@ -117,8 +118,12 @@ type kvPair struct {
 //
 // A leaf whose keys take more than limit.MaxLeafOutputSize bytes of output
 // emits no keys.
+//
+// MapLeaf reports each leaf it skips with sdk.Log, which VIndex writes to its
+// own log. The messages are fixed strings and do not affect the keys.
 func MapLeaf(leaf []byte, emit func(key []byte)) {
 	if len(leaf) < minLeafSize || leaf[0] != LeafVersionV1 || (len(leaf)-minLeafSize)%kvPairSize != 0 {
+		sdk.Log("skipped leaf: not an identity v0.0.1 leaf")
 		return
 	}
 
@@ -165,12 +170,18 @@ func MapLeaf(leaf []byte, emit func(key []byte)) {
 	// Partial/malformed OIDC entry (missing either "identity" or "issuer"): do not emit
 	// the leaf owner digest (which for OIDC is H(0x00 || issuer)) and cannot form
 	// "<digest>:<issuer_digest>".
-	if !hasIdentity || !hasIssuer {
+	if !hasIssuer {
+		sdk.Log("skipped leaf: identity pair without an issuer pair")
+		return
+	}
+	if !hasIdentity {
+		sdk.Log("skipped leaf: issuer pair without an identity pair")
 		return
 	}
 
 	size := len(identities)*(limit.KeyOverhead+twoDigestKeySize) + len(claims)*(limit.KeyOverhead+threeDigestKeySize)
 	if size > limit.MaxLeafOutputSize {
+		sdk.Log("skipped leaf: keys exceed the per-leaf output limit")
 		return
 	}
 
