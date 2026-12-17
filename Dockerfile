@@ -29,7 +29,7 @@ ARG SERVER_LDFLAGS
 RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -trimpath -ldflags "${SERVER_LDFLAGS}" -o vindexd github.com/transparency-dev/incubator/vindex/cmd/vindexd
 
 # Pre-create persistent disk and WASM mount points so Docker named volumes inherit nonroot (65532:65532) ownership
-RUN mkdir -p /mnt/disks/data /mnt/disks/mpt /etc/vindex
+RUN mkdir -p /mnt/disks/data /etc/vindex
 
 # Production deployment build
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS deploy

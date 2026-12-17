@@ -270,7 +270,9 @@ func TestMapLeaf_RejectsInvalidAndPartialLeaves(t *testing.T) {
 	}
 
 	// Non-64-byte KV stride
-	if got := collectKeys(make([]byte, 97+32)); len(got) != 0 {
+	misaligned := make([]byte, 97+32)
+	misaligned[0] = LeafVersionV1
+	if got := collectKeys(misaligned); len(got) != 0 {
 		t.Errorf("expected 0 keys for misaligned KV section, got %v", got)
 	}
 
