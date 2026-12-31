@@ -20,7 +20,9 @@ all: wasm vindexd vindex-auditor
 ORIGIN ?= vindex.rekor.sigstore.dev
 ALG ?= mldsa44
 
-GIT_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
+# The version of vindexd and vindex-auditor: only their release tags (v<major>.<minor>.<patch>)
+# count, and not those of the MapFns (mapfn-<key schema>/v<major>.<minor>.<patch>).
+GIT_VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo "dev")
 GIT_HASH ?= $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
 DATE_FMT = +%Y-%m-%dT%H:%M:%SZ
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --pretty=%ct 2>/dev/null)
@@ -87,14 +89,12 @@ docker-build-mapfn: docker-build-mapfn-hashedrekordv002 docker-build-mapfn-ident
 docker-build-mapfn-hashedrekordv002: ## Build the mapfn-hashedrekordv002 container image
 	docker build --target deploy \
 		--build-arg MAPFN_TYPE=hashedrekordv002 \
-		-t $(IMAGE_REPO)/mapfn-hashedrekordv002:$(GIT_VERSION) \
 		-t $(IMAGE_REPO)/mapfn-hashedrekordv002:latest \
 		-f Dockerfile.mapfn .
 
 docker-build-mapfn-identityv001: ## Build the mapfn-identityv001 container image
 	docker build --target deploy \
 		--build-arg MAPFN_TYPE=identityv001 \
-		-t $(IMAGE_REPO)/mapfn-identityv001:$(GIT_VERSION) \
 		-t $(IMAGE_REPO)/mapfn-identityv001:latest \
 		-f Dockerfile.mapfn .
 

@@ -9,10 +9,14 @@ This repository builds and publishes separate artifacts for `vindexd` and each R
 1. **Rekor v2 `hashedrekord v0.0.2` MapFn (`mapper-hashedrekordv002.wasm` & `ghcr.io/sigstore/vindex-sigstore/mapfn-hashedrekordv002`)**
    * Reproducibly compiles `./mapfn/hashedrekordv002` + `./pkg/mapper/hashedrekord` (`GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" -buildmode=c-shared`).
    * Published as a raw `mapper-hashedrekordv002.wasm` (+ `.sha256`) release/workflow artifact with a SLSA build provenance attestation (`gh attestation verify mapper-hashedrekordv002.wasm --repo sigstore/vindex-sigstore`), and packaged at `/mapper.wasm` inside `ghcr.io/sigstore/vindex-sigstore/mapfn-hashedrekordv002`.
+   * Its descriptor, [`mapfn/hashedrekordv002/mapper.json`](mapfn/hashedrekordv002/mapper.json), is published and attested with it, as `mapper-hashedrekordv002.json`.
 
 2. **Rekor PQC `identity v0.0.1` MapFn (`mapper-identityv001.wasm` & `ghcr.io/sigstore/vindex-sigstore/mapfn-identityv001`)**
    * Reproducibly compiles `./mapfn/identityv001` + `./pkg/mapper/identity` for C2SP `idleaf-tlog` version `0x01` binary leaves.
    * Published as a raw `mapper-identityv001.wasm` (+ `.sha256`) release/workflow artifact with SLSA provenance (`gh attestation verify mapper-identityv001.wasm --repo sigstore/vindex-sigstore`), and packaged at `/mapper.wasm` inside `ghcr.io/sigstore/vindex-sigstore/mapfn-identityv001`.
+   * Its descriptor, [`mapfn/identityv001/mapper.json`](mapfn/identityv001/mapper.json), is published and attested with it, as `mapper-identityv001.json`.
+
+A MapFn's descriptor is its key schema and the version of its key rules, as JSON. It is the `mapper.json` in the MapFn's directory, which is written by hand and is the one place where that version is stated; a [release](#releases) of the MapFn is tagged with it. The descriptor has three of the four fields of the `MapFunction` message of the VIndex design: the fourth, the digest of the module, is in the module's `.sha256` file. The file in the repository describes the checkout, so for an index that is already built, take the descriptor that was published with the index's module. A client that builds keys for an index refuses one whose descriptor has a key schema or a major version that the client does not implement, or a minor version below the one it implements.
 
 3. **`ghcr.io/sigstore/vindex-sigstore/vindexd` (`Dockerfile`)**
    * Compiles `vindexd` from `github.com/transparency-dev/incubator/vindex/cmd/vindexd` without baking in a `.wasm` file, consuming `/etc/vindex/mapper.wasm` from the mounted `mapfn-*` volume (via a Kubernetes 1.33+ OCI `image` volume of the published `mapfn-*` image, or a Docker Compose / `initContainer` copy from the `local-deploy` target of `Dockerfile.mapfn`).
@@ -29,6 +33,33 @@ This repository builds and publishes separate artifacts for `vindexd` and each R
    * Compiles `vindex-auditor` from `github.com/transparency-dev/incubator/vindex/cmd/vindex-auditor`. The auditor re-indexes the input log with the same `mapper.wasm`, recomputes the index root, and compares it with every state that `vindexd` commits to its Output Log. It is meant to be run by someone other than the `vindexd` operator.
    * Like `vindexd`, it consumes `/etc/vindex/mapper.wasm` from a mounted `mapfn-*` volume and runs unprivileged as `nonroot` (`65532:65532`), with `deploy` and `local-deploy` targets.
    * Keeps its state in one Pebble store (`--db_path=/mnt/disks/data/auditor`), and serves `/metrics`, `/healthz`, and `/readyz` on `--metrics_addr`. On a root mismatch it stops auditing and leaves its store untouched as evidence; `/readyz` then returns 503 while `/healthz` stays 200, so that an orchestrator does not restart it.
+
+### Releases
+
+`vindexd` and `vindex-auditor` are released together, and each MapFn is released on its own, so that a release of `vindexd` does not publish a new build of a MapFn module. A release is made by pushing a git tag:
+
+| Tag | Releases | Image tags |
+| :--- | :--- | :--- |
+| `v<major>.<minor>.<patch>` | The `vindexd` and `vindex-auditor` images. Its GitHub Release has no files. | `v<major>.<minor>.<patch>` and `latest` |
+| `mapfn-<key schema>/v<major>.<minor>.<patch>` | The MapFn with that key schema: `mapper-<key schema>.wasm`, its `.sha256`, and its descriptor as files of a GitHub Release, and the `mapfn-<key schema>` image. | `v<major>.<minor>.<patch>` and `latest` |
+
+The major and minor version of a MapFn tag are the version of the MapFn's key rules. In the MapFn's `mapper.json`, increment `minorVersion` when the MapFn emits new keys next to the existing ones, and increment `majorVersion` and reset `minorVersion` to `0` when keys that it emitted are no longer emitted. The release fails, before anything is published, if the tag does not carry the version in the descriptor. The patch version counts the builds that share those key rules: increment it for a release that leaves them unchanged, such as a bug fix or a toolchain or dependency update.
+
+An index is built with one module for its whole life. A new build of a MapFn, a bug fix included, is deployed as a new index, and does not replace the module of a running one. Pin an index to the digest of the image: a version tag can be pushed again, and `latest` moves with every release and is for starting a new index.
+
+A release has no pre-release or build suffix: the tag `v1.2.3-rc.1` fails, and so does any other tag that starts with `v` or with `mapfn-` and does not have one of the two forms above. A tag of another name starts no build.
+
+```bash
+# Release the identity v0.0.1 MapFn, whose key rules are version 1.0
+git tag mapfn-identityv001/v1.0.0
+git push origin mapfn-identityv001/v1.0.0
+```
+
+The `.sha256` file of a MapFn release holds the SHA-256 digest of its module, which is the `wasmDigest` of an index that is built with it. A MapFn release is not marked as the repository's latest release, which is one of `vindexd`.
+
+A tag is released once. If the workflow runs for a tag that has a release already, it fails before it builds anything, so that a published file or image is never replaced: release the new build under a new patch version. A run that fails before it has published the release can be run again. A run that is stopped while it publishes can leave a draft release for its tag: the next run publishes a release of its own, and the draft is left to be deleted by hand. Protect the tags `v*` and `mapfn-*/*` with a repository ruleset, so that a release tag cannot be moved to another commit. In a ruleset, `*` does not match a `/`.
+
+A push to `main` builds every artifact and tags the images `main`, and makes no release. The `plan` job of the [build workflow](.github/workflows/build_container.yml) decides what is built and released for a git ref; a new MapFn is added to its list.
 
 ---
 
@@ -70,7 +101,7 @@ Allowlisted `identity v0.0.1` claim names: `build-signer-uri`, `source-repositor
 ## Building Locally
 
 ```bash
-# Build bin/mapper-hashedrekordv002.wasm, bin/mapper-identityv001.wasm, and bin/vindexd
+# Build bin/mapper-hashedrekordv002.wasm, bin/mapper-identityv001.wasm, bin/vindexd, and bin/vindex-auditor
 make all
 
 # Build only the WebAssembly MapFns (wasip1/wasm)
@@ -86,7 +117,7 @@ make keygen ORIGIN=my.vindex.org
 # Or generate an Ed25519 keypair:
 make keygen ALG=ed25519
 
-# Build Docker images (vindexd, mapfn-hashedrekordv002, and mapfn-identityv001)
+# Build Docker images (vindexd, vindex-auditor, mapfn-hashedrekordv002, and mapfn-identityv001)
 make docker-build
 ```
 
